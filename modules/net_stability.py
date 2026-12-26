@@ -102,7 +102,7 @@ run_ndt7_speedtest = _ndt7.run_ndt7_speedtest
 APP_DISPLAY_NAME = "Net Stability"
 APP_DIR_WINDOWS = "NetStability"
 APP_DIR_UNIX = "netstability"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 SCHEMA_VERSION = 1
 
 # Stable Windows power-setting GUIDs. Aliases are attempted first, and these

@@ -23,7 +23,8 @@ jobs:
             platform: windows
             target: windows-x86_64
             expected_arch: X64
-          - os: ubuntu-latest
+          # Build against glibc 2.39 for Ubuntu 24.04 and Debian 13 compatibility.
+          - os: ubuntu-24.04
             platform: linux
             target: linux-x86_64
             expected_arch: X64
@@ -91,6 +92,13 @@ jobs:
           test -n "$CLI"
           chmod +x "$CLI"
           "$CLI" --version
+      - name: Smoke-test packaged Linux dashboard
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          GUI="release-artifacts/linux-x86_64/net-stability-gui-linux-x86_64"
+          chmod +x "$GUI"
+          "$GUI" --smoke
       - name: Package and validate macOS disk image
         if: runner.os == 'macOS'
         shell: bash
