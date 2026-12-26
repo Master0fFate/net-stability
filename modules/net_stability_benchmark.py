@@ -65,7 +65,7 @@ def download_worker(
                 "GET",
                 path,
                 headers={
-                    "User-Agent": "NetStability/1.5.0 benchmark",
+                    "User-Agent": "NetStability/1.6.0 benchmark",
                     "Accept": "application/octet-stream,*/*",
                     "Cache-Control": "no-cache",
                 },

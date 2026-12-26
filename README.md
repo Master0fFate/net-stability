@@ -9,6 +9,12 @@ Net Stability is a diagnostic-first desktop and CLI tool for investigating unrel
 
 It supports Windows, Linux, and macOS, including macOS on Apple Silicon when the Python/runtime and native tools are available. **iOS and iPadOS are not supported:** this project is a desktop Python application that relies on OS command-line diagnostics and Tkinter.
 
+![Net Stability dashboard comparing gateway, public, DNS and registry response times](docs/dashboard.png)
+
+*Example run with sample measurements on Linux.* The bars compare median response times on a shared scale. The table shows the 95th percentile and packet loss or request failures. A dash means no reading. Speed checks also show download and upload rates when available.
+
+**Show output** opens the command log in place of the progress list. Press Ctrl+L (Command+L on macOS) to focus it. The window retains the last 5,000 lines. Reports on disk are unaffected.
+
 ## Operating model
 
 - **Run diagnostics** is the primary GUI action and is read-only apart from report files and requested test traffic.
@@ -47,7 +53,7 @@ The compact GUI provides one primary action and a small Tools section:
 - **Review recommended changes** — dry-run, no settings changed.
 - **Apply recommended changes** — confirmed, snapshot-backed system repairs only; npm settings stay unchanged.
 - **View restore points** — inspect snapshots and use the CLI for an explicit restore.
-- **Verify speed and stability** — loaded latency and optional M-Lab NDT7 goodput.
+- **Run speed check** — loaded latency and optional M-Lab NDT7 goodput.
 - **Inspect Ethernet and Wi-Fi link** — platform link inventory.
 - **Diagnose router side** — bounded loaded-path classification.
 - **Review DNS repair** — read-only preview of the platform DNS repair plan. Confirmed system apply may repair evidence-gated Windows DNS policy; Linux and macOS cache repair remains an explicit CLI action.

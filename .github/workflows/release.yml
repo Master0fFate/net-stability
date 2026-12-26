@@ -27,7 +27,7 @@ jobs:
             platform: linux
             target: linux-x86_64
             expected_arch: X64
-          - os: macos-14
+          - os: macos-15
             platform: macos
             target: macos-arm64
             expected_arch: ARM64

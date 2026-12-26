@@ -6,13 +6,15 @@ import os
 import platform
 import queue
 import subprocess
-from importlib import import_module
 import sys
 import threading
 import tkinter as tk
+from importlib import import_module
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import font, messagebox, ttk
 from typing import Final, List, Optional
+
+from modules.gui_measurements import PROBES, Measurements
 
 _gui_commands = import_module("modules.net_stability_gui_commands")
 COMMANDS = _gui_commands.COMMANDS
@@ -52,12 +54,22 @@ def button_style_for(spec: CommandSpec) -> str:
     return "TButton"
 
 
+BG = "#edf2f8"
+RAIL = "#122238"
+PAPER = "#ffffff"
+INK = "#162940"
+MUTED = "#506683"
+BLUE = "#145fbd"
+
+
 class NetStabilityGui:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.events: queue.Queue[str] = queue.Queue()
+        self.events: queue.Queue[str | tuple[str, str]] = queue.Queue(maxsize=2048)
         self.stage_vars = {name: tk.StringVar(value="Waiting") for name in STAGE_ORDER}
-        self.status_var = tk.StringVar(value="Ready")
+        self.status_var = tk.StringVar(
+            value="Ready to check the connection without changing settings"
+        )
         self.buttons: List[ttk.Button] = []
         self.process: Optional[subprocess.Popen[str]] = None
         self.active_spec: Optional[CommandSpec] = None
@@ -65,207 +77,361 @@ class NetStabilityGui:
         self.cancel_requested = False
 
         self.root.title(APP_TITLE)
-        self.root.geometry("920x760")
+        self.root.geometry(
+            f"{min(1024, root.winfo_screenwidth() - 40)}x{min(740, root.winfo_screenheight() - 96)}"
+        )
         self.root.minsize(680, 560)
         self._configure_style()
         self._build()
-        self.root.bind("<Control-l>", lambda _event: self.log.focus_set())
-        self.root.after(120, self._drain_events)
+        self.root.bind("<Control-l>", self._focus_log)
+        if platform.system() == "Darwin":
+            self.root.bind("<Command-l>", self._focus_log)
+        self.root.protocol("WM_DELETE_WINDOW", self._close)
 
     def _configure_style(self) -> None:
-        self.root.configure(bg="#f6f7f9")
-        style = ttk.Style()
+        self.root.configure(bg=BG)
+        self.family = font.nametofont("TkDefaultFont").actual("family")
+        style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("TFrame", background="#f6f7f9")
-        style.configure(
-            "Panel.TFrame", background="#ffffff", relief="solid", borderwidth=1
-        )
-        style.configure(
-            "TLabel", background="#f6f7f9", foreground="#172033", font=("Segoe UI", 10)
-        )
-        style.configure(
-            "Title.TLabel", font=("Segoe UI", 24, "bold"), foreground="#172033"
-        )
-        style.configure("Lead.TLabel", font=("Segoe UI", 11), foreground="#40516f")
-        style.configure(
-            "Stage.TLabel",
-            background="#ffffff",
-            foreground="#172033",
-            font=("Segoe UI", 10),
-        )
-        style.configure(
-            "StageStatus.TLabel",
-            background="#ffffff",
-            foreground="#556987",
-            font=("Segoe UI", 10, "bold"),
-        )
-        style.configure(
-            "Primary.TButton", font=("Segoe UI", 14, "bold"), padding=(24, 16)
-        )
-        style.configure(
-            "Danger.TButton",
-            font=("Segoe UI", 10, "bold"),
-            padding=(14, 8),
-            foreground="#7f1d1d",
-            background="#e5e3df",
-            bordercolor="#b9aaa7",
-            lightcolor="#e5e3df",
-            darkcolor="#e5e3df",
-        )
-        style.map(
-            "Danger.TButton",
-            foreground=[("disabled", "#9ca3af"), ("!disabled", "#7f1d1d")],
-            background=[
-                ("disabled", "#f3f4f6"),
-                ("pressed", "#ead1d1"),
-                ("active", "#f1e3e3"),
-            ],
-        )
-        style.configure("TButton", font=("Segoe UI", 10), padding=(14, 8))
+        for name, surface in (("", BG), ("Panel.", PAPER), ("Rail.", RAIL)):
+            style.configure(name + "TFrame", background=surface)
+            style.configure(
+                name + "TLabel",
+                background=surface,
+                foreground=INK,
+                font=(self.family, 10),
+            )
+        for name, surface, color, size, weight in (
+            ("Brand", RAIL, "#f7fbff", 17, "bold"),
+            ("Group", RAIL, "#afc2d5", 10, "normal"),
+            ("Title", BG, INK, 18, "bold"),
+            ("Lead", BG, MUTED, 10, "normal"),
+            ("Heading", PAPER, INK, 12, "bold"),
+            ("Meta", PAPER, MUTED, 10, "normal"),
+            ("Result", PAPER, BLUE, 10, "bold"),
+        ):
+            style.configure(
+                name + ".TLabel",
+                background=surface,
+                foreground=color,
+                font=(self.family, size, weight),
+            )
+        for name, fill, hover, ink in (
+            ("TButton", RAIL, "#29415b", "#f2f6fb"),
+            ("Danger.TButton", RAIL, "#482e36", "#ffbcb3"),
+            ("Primary.TButton", "#1766ce", "#145ab6", PAPER),
+            ("Quiet.TButton", PAPER, "#e5eefa", BLUE),
+            ("Stop.TButton", BG, "#e5eefa", INK),
+        ):
+            style.configure(
+                name,
+                background=fill,
+                foreground=ink,
+                borderwidth=0,
+                anchor="center" if name != "TButton" else "w",
+                font=(self.family, 10),
+                padding=(12, 10),
+                relief="flat",
+                focusthickness=1,
+                focuscolor=ink,
+            )
+            style.map(
+                name,
+                background=[("disabled", fill), ("active", hover)],
+                foreground=[("disabled", "#8396ab")],
+                relief=[("pressed", "flat")],
+            )
         style.configure(
             "Activity.Horizontal.TProgressbar",
-            troughcolor="#e7ebf1",
-            background="#2878d0",
-            bordercolor="#e7ebf1",
-            lightcolor="#2878d0",
-            darkcolor="#2878d0",
+            troughcolor="#dce4ef",
+            background=BLUE,
+            borderwidth=0,
+            lightcolor=BLUE,
+            darkcolor=BLUE,
             thickness=4,
+            arrowsize=4,
+            bordercolor=BG,
         )
-        style.map("TButton", foreground=[("disabled", "#7a8798")])
 
     def _build(self) -> None:
-        outer = ttk.Frame(self.root, padding=28)
-        outer.pack(fill=tk.BOTH, expand=True)
-        self._build_header(outer)
-        self._build_primary(outer)
-        self._build_status(outer)
-        self._build_stages(outer)
-        self._build_tools(outer)
-        self._build_log(outer)
-        if self.buttons:
-            self.buttons[0].focus_set()
+        # Keep every tool reachable on short screens and at high display scaling.
+        viewport = tk.Canvas(self.root, bg=BG, highlightthickness=0)
+        bar = ttk.Scrollbar(self.root, command=viewport.yview)
+        side = ttk.Scrollbar(self.root, orient="horizontal", command=viewport.xview)
+        viewport.configure(yscrollcommand=bar.set, xscrollcommand=side.set)
+        viewport.grid(row=0, column=0, sticky="nsew")
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(0, weight=1)
+        outer = ttk.Frame(viewport)
+        body = viewport.create_window(0, 0, window=outer, anchor="nw")
 
-    def _build_header(self, outer: ttk.Frame) -> None:
-        ttk.Label(outer, text=APP_TITLE, style="Title.TLabel").pack(anchor=tk.W)
+        def resize(_event=None):
+            w, h = viewport.winfo_width(), viewport.winfo_height()
+            width = max(w, outer.winfo_reqwidth())
+            height = max(h, outer.winfo_reqheight())
+            viewport.itemconfigure(body, width=width, height=height)
+            viewport.configure(scrollregion=(0, 0, width, height))
+            if height > h:
+                bar.grid(row=0, column=1, sticky="ns")
+            else:
+                bar.grid_remove()
+            if width > w:
+                side.grid(row=1, column=0, sticky="ew")
+            else:
+                side.grid_remove()
+
+        viewport.bind("<Configure>", resize)
+        outer.bind("<Configure>", resize)
+        self.root.bind(
+            "<MouseWheel>",
+            lambda e: (
+                viewport.yview_scroll(-1 if e.delta > 0 else 1, "units")
+                if e.widget != self.log
+                else None
+            ),
+        )
+        for event, units in (("<Button-4>", -1), ("<Button-5>", 1)):
+            self.root.bind(
+                event,
+                lambda e, delta=units: (
+                    viewport.yview_scroll(delta, "units")
+                    if e.widget != self.log
+                    else None
+                ),
+            )
+
+        rail = ttk.Frame(outer, style="Rail.TFrame", padding=(16, 24))
+        rail.pack(side="left", fill="y")
+        ttk.Label(rail, text=APP_TITLE, style="Brand.TLabel").pack(anchor="w", padx=8)
         ttk.Label(
-            outer,
-            text="Measure first. Repairs stay explicit, narrow, and reviewable.",
-            style="Lead.TLabel",
-            wraplength=740,
-        ).pack(anchor=tk.W, pady=(6, 20))
-
-    def _build_primary(self, outer: ttk.Frame) -> None:
-        primary_frame = ttk.Frame(outer)
-        primary_frame.pack(fill=tk.X)
-        for spec in COMMANDS:
-            if spec.primary:
-                button = ttk.Button(
-                    primary_frame,
-                    text=spec.label,
-                    style=button_style_for(spec),
-                    command=lambda item=spec: self._start(item),
-                    takefocus=True,
-                )
-                button.pack(fill=tk.X, pady=4)
-                self.buttons.append(button)
-
-    def _build_status(self, outer: ttk.Frame) -> None:
-        status_row = ttk.Frame(outer)
-        status_row.pack(fill=tk.X, pady=(14, 12))
-        ttk.Label(status_row, textvariable=self.status_var, style="Lead.TLabel").pack(
-            side=tk.LEFT, anchor=tk.W
+            rail,
+            text=platform.system().replace("Darwin", "macOS") + "  /  Local session",
+            style="Group.TLabel",
+        ).pack(anchor="w", padx=8, pady=(4, 24))
+        self._build_tools(rail)
+        main = ttk.Frame(outer, padding=24)
+        main.pack(fill="both", expand=True)
+        status = ttk.Frame(main)
+        status.pack(fill="x")
+        ttk.Label(status, text="Network diagnostics", style="Title.TLabel").pack(
+            side="left"
         )
         self.cancel_button = ttk.Button(
-            status_row, text="Stop task", command=self._cancel, state=tk.DISABLED
+            status,
+            text="Stop task",
+            command=self._cancel,
+            style="Stop.TButton",
+            state=tk.DISABLED,
         )
-        self.cancel_button.pack(side=tk.RIGHT)
+        self.cancel_button.pack(side="right")
+        message = ttk.Label(
+            main,
+            textvariable=self.status_var,
+            style="Lead.TLabel",
+            wraplength=420,
+            anchor="nw",
+            width=1,
+        )
+        message.pack(fill="x", pady=(4, 12))
+        message.bind(
+            "<Configure>", lambda e: message.configure(wraplength=max(320, e.width))
+        )
         self.activity = ttk.Progressbar(
-            outer,
-            mode="indeterminate",
-            style="Activity.Horizontal.TProgressbar",
+            main, mode="determinate", style="Activity.Horizontal.TProgressbar"
         )
-        self.activity.pack(fill=tk.X, pady=(0, 12))
+        self.activity.pack(fill="x", pady=(0, 16))
+        self._build_chart(main)
+        self._build_details(main)
+        self.buttons[0].focus_set()
 
-    def _build_stages(self, outer: ttk.Frame) -> None:
-        stage_panel = ttk.Frame(outer, style="Panel.TFrame", padding=14)
-        stage_panel.pack(fill=tk.X, pady=(0, 14))
-        for index, name in enumerate(STAGE_ORDER):
-            ttk.Label(
-                stage_panel,
-                text=f"{index + 1}. {STAGE_LABELS[name]}",
-                style="Stage.TLabel",
-            ).grid(row=index, column=0, sticky=tk.W, pady=3)
-            ttk.Label(
-                stage_panel,
-                textvariable=self.stage_vars[name],
-                style="StageStatus.TLabel",
-            ).grid(row=index, column=1, sticky=tk.E, padx=(16, 0), pady=3)
-        stage_panel.columnconfigure(0, weight=1)
-
-    def _build_tools(self, outer: ttk.Frame) -> None:
-        ttk.Label(outer, text="Focused tools", style="Lead.TLabel").pack(
-            anchor=tk.W, pady=(0, 6)
+    def _build_tools(self, rail: ttk.Frame) -> None:
+        groups = (
+            ("", ("diagnose",)),
+            ("Connection", ("verify", "link-quality", "router-diagnose")),
+            ("System", ("repair-dns", "apply", "list-backups")),
         )
-        advanced = ttk.Frame(outer)
-        advanced.pack(fill=tk.X, pady=(0, 12))
-        for index, spec in enumerate(item for item in COMMANDS if not item.primary):
-            row, column = divmod(index, 2)
-            button = ttk.Button(
-                advanced,
-                text=spec.label,
-                style=button_style_for(spec),
-                command=lambda item=spec: self._start(item),
-                takefocus=True,
+        for heading, commands in groups:
+            if heading:
+                ttk.Label(rail, text=heading, style="Group.TLabel").pack(
+                    anchor="w", padx=12, pady=(24, 4)
+                )
+            for command in commands:
+                for spec in COMMANDS:
+                    if spec.args[0] != command:
+                        continue
+                    button = ttk.Button(
+                        rail,
+                        text=spec.label,
+                        style=button_style_for(spec),
+                        command=lambda item=spec: self._start(item),
+                        takefocus=True,
+                    )
+                    button.pack(fill="x", pady=2)
+                    self.buttons.append(button)
+        ttk.Label(
+            rail,
+            style="Group.TLabel",
+            wraplength=204,
+            justify="left",
+            text="Applying changes requires confirmation and creates a restore point.",
+        ).pack(side="bottom", anchor="w", padx=12, pady=(20, 0))
+
+    def _build_chart(self, main: ttk.Frame) -> None:
+        panel = ttk.Frame(main, style="Panel.TFrame", padding=(20, 16))
+        panel.pack(fill="x", pady=(0, 16))
+        panel.columnconfigure(1, weight=1)
+        ttk.Label(panel, text="Latency", style="Heading.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w"
+        )
+        self.phase = ttk.Label(panel, style="Meta.TLabel")
+        self.phase.grid(row=0, column=2, columnspan=3, sticky="e")
+        for col, title in enumerate(
+            ("Probe", "", "Median", "95th pct.", "Loss / fail")
+        ):
+            ttk.Label(panel, text=title, style="Meta.TLabel").grid(
+                row=1,
+                column=col,
+                sticky="w" if col == 0 else "e",
+                pady=(16, 4),
+                padx=(12 if col > 1 else 0, 0),
             )
-            button.grid(
-                row=row,
-                column=column,
-                sticky=tk.EW,
-                padx=(0 if column == 0 else 8, 0),
-                pady=(0 if row == 0 else 6, 0),
+        self.readings = {}
+        for row, name in enumerate(PROBES, start=2):
+            ttk.Label(panel, text=name, style="Panel.TLabel").grid(
+                row=row, column=0, sticky="w", pady=8
             )
-            self.buttons.append(button)
-            advanced.columnconfigure(column, weight=1)
+            canvas = tk.Canvas(
+                panel, bg=PAPER, width=64, height=12, highlightthickness=0
+            )
+            canvas.grid(row=row, column=1, sticky="ew", padx=(16, 4))
+            canvas.bind("<Configure>", self._draw_chart)
+            labels = []
+            for col in range(2, 5):
+                label = ttk.Label(panel, style="Panel.TLabel", anchor="e", width=9)
+                label.grid(row=row, column=col, sticky="e", padx=(12, 0))
+                labels.append(label)
+            self.readings[name] = (canvas, labels)
+        self.caption = ttk.Label(panel, style="Meta.TLabel", width=1)
+        self.caption.grid(row=6, column=0, columnspan=5, sticky="ew", pady=(12, 0))
+        self.measurements = Measurements()
+        self._draw_chart()
 
-    def _build_log(self, outer: ttk.Frame) -> None:
-        log_header = ttk.Frame(outer)
-        log_header.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(log_header, text="Command details", style="Lead.TLabel").pack(
-            side=tk.LEFT, anchor=tk.W
+    def _draw_chart(self, _event=None) -> None:
+        data = self.measurements
+        self.phase.configure(text=data.phase)
+        peak = max([p.median or 0 for p in data.probes.values()] + [1])
+        for name, (canvas, labels) in self.readings.items():
+            probe = data.probes.get(name)
+            width = canvas.winfo_width()
+            canvas.delete("all")
+            canvas.create_rectangle(0, 3, width, 9, fill="#ecf1f7", outline="")
+            if probe and probe.median is not None:
+                canvas.create_rectangle(
+                    0, 3, width * probe.median / peak, 9, fill=BLUE, outline=""
+                )
+            values = (probe.median, probe.p95, probe.failure) if probe else (None,) * 3
+            for label, value, unit in zip(labels, values, (" ms", " ms", "%")):
+                label.configure(text="—" if value is None else f"{value:.4g}{unit}")
+        rates = "     ".join(
+            f"{key}  {value:.4g} Mbps" for key, value in data.speeds.items()
         )
+        self.caption.configure(
+            text=rates
+            or (
+                "Bars compare medians. A dash means no reading."
+                if data.probes
+                else "Run diagnostics to measure response times and failures."
+            )
+        )
+
+    def _build_details(self, main: ttk.Frame) -> None:
+        panel = ttk.Frame(main, style="Panel.TFrame", padding=(20, 12))
+        panel.pack(fill="both", expand=True)
+        header = ttk.Frame(panel, style="Panel.TFrame")
+        header.pack(fill="x", pady=(0, 8))
+        self.heading = ttk.Label(header, text="Run progress", style="Heading.TLabel")
+        self.heading.pack(side="left")
         self.log_visible = False
         self.log_toggle = ttk.Button(
-            log_header, text="Show details", command=self._toggle_log
+            header, text="Show output", command=self._toggle_log, style="Quiet.TButton"
         )
-        self.log_toggle.pack(side=tk.RIGHT)
-        self.log_frame = ttk.Frame(outer, style="Panel.TFrame", padding=10)
+        self.log_toggle.pack(side="right")
+        self.stages = ttk.Frame(panel, style="Panel.TFrame")
+        self.stages.pack(fill="both", expand=True)
+        self.stages.columnconfigure(1, weight=1)
+        for index, name in enumerate(STAGE_ORDER):
+            self.stages.rowconfigure(index, weight=1)
+            ttk.Label(self.stages, text=f"{index + 1:02}", style="Meta.TLabel").grid(
+                row=index, column=0, padx=(0, 16), pady=6
+            )
+            ttk.Label(self.stages, text=STAGE_LABELS[name], style="Panel.TLabel").grid(
+                row=index, column=1, sticky="w"
+            )
+            state = self.stage_vars[name]
+            label = ttk.Label(self.stages, textvariable=state, style="Meta.TLabel")
+            label.grid(row=index, column=2, sticky="e")
+            state.trace_add(
+                "write",
+                lambda *_, s=state, l=label: l.configure(
+                    foreground={
+                        "Complete": "#107059",
+                        "Running": BLUE,
+                        "Needs attention": "#ab3428",
+                    }.get(s.get(), MUTED)
+                ),
+            )
+        self.log_frame = ttk.Frame(panel, style="Panel.TFrame")
         self.log = tk.Text(
             self.log_frame,
-            height=14,
-            bg="#0f172a",
+            height=8,
+            width=1,
+            bg=RAIL,
             fg="#e5eefb",
-            insertbackground="#e5eefb",
-            relief=tk.FLAT,
-            wrap=tk.WORD,
-            font=("Consolas", 10),
-            state=tk.DISABLED,
+            insertbackground=PAPER,
+            relief="flat",
+            wrap="word",
+            padx=12,
+            pady=12,
+            font="TkFixedFont",
+            state="disabled",
             takefocus=True,
         )
-        scroll = ttk.Scrollbar(
-            self.log_frame, orient=tk.VERTICAL, command=self.log.yview
-        )
+        scroll = ttk.Scrollbar(self.log_frame, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
-        self.log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
 
     def _toggle_log(self) -> None:
-        if self.log_visible:
-            self.log_frame.pack_forget()
-            self.log_toggle.configure(text="Show details")
-        else:
-            self.log_frame.pack(fill=tk.BOTH, expand=True)
-            self.log_toggle.configure(text="Hide details")
         self.log_visible = not self.log_visible
+        self.heading.configure(
+            text="Command output" if self.log_visible else "Run progress"
+        )
+        self.log_toggle.configure(
+            text="Show progress" if self.log_visible else "Show output"
+        )
+        hidden, visible = (
+            (self.stages, self.log_frame)
+            if self.log_visible
+            else (self.log_frame, self.stages)
+        )
+        hidden.pack_forget()
+        visible.pack(fill="both", expand=True)
+
+    def _focus_log(self, _event) -> None:
+        if not self.log_visible:
+            self._toggle_log()
+        self.log.focus_set()
+
+    def _close(self) -> None:
+        if self.running:
+            if self.active_spec and self.active_spec.cancellable:
+                self._cancel()
+            else:
+                self.status_var.set(
+                    "Wait for the repair and restore point to finish before closing."
+                )
+            return
+        self.root.destroy()
 
     def _start(self, spec: CommandSpec) -> None:
         if self.running:
@@ -284,14 +450,17 @@ class NetStabilityGui:
         self._set_controls_state(tk.DISABLED)
         cancel_state = tk.NORMAL if spec.cancellable else tk.DISABLED
         self.cancel_button.configure(state=cancel_state)
-        self.activity.start(12)
+        self.activity.configure(mode="indeterminate")
+        self.activity.start(50)
         self.status_var.set(spec.description)
         self._reset_stages()
         self.log.configure(state=tk.NORMAL)
         self.log.delete("1.0", tk.END)
+        self.log.yview_moveto(0)
         self.log.configure(state=tk.DISABLED)
         thread = threading.Thread(target=self._run_command, args=(spec,), daemon=True)
         thread.start()
+        self.root.after(32, self._drain_events)
 
     def _run_command(self, spec: CommandSpec) -> None:
         command = command_for(spec)
@@ -312,8 +481,11 @@ class NetStabilityGui:
             )
             self.process = process
             assert process.stdout is not None
+            if self.cancel_requested and spec.cancellable and process.poll() is None:
+                process.terminate()
+            # Keep arbitrary CLI text separate from control events.
             for line in process.stdout:
-                self.events.put(line)
+                self.events.put(("output", line))
                 self._infer_stage(line)
             return_code = process.wait()
         except OSError as exc:
@@ -333,13 +505,13 @@ class NetStabilityGui:
         if (
             not self.running
             or (active_spec is not None and not active_spec.cancellable)
-            or process is None
-            or process.poll() is not None
+            or (process is not None and process.poll() is not None)
         ):
             return
         self.cancel_requested = True
         self.status_var.set("Stopping task…")
-        process.terminate()
+        if process is not None:
+            process.terminate()
         self._write_log("\nStop requested.\n")
 
     def _infer_stage(self, line: str) -> None:
@@ -378,15 +550,25 @@ class NetStabilityGui:
             self.events.put("STAGE:done:Complete")
 
     def _drain_events(self) -> None:
-        while not self.events.empty():
-            event = self.events.get()
+        lines = []
+        changed = False
+        for _ in range(256):
+            try:
+                event = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if isinstance(event, tuple):
+                _, line = event
+                lines.append(line)
+                changed |= self.measurements.feed(line)
+                continue
             if event.startswith("DONE:"):
                 _, return_code, label = event.split(":", 2)
                 self.running = False
                 self.process = None
                 self.active_spec = None
                 self.activity.stop()
-                self.activity.configure(value=0)
+                self.activity.configure(mode="determinate", value=0)
                 self.cancel_button.configure(state=tk.DISABLED)
                 succeeded = return_code == "0"
                 self._finalize_stages(succeeded, self.cancel_requested)
@@ -396,6 +578,15 @@ class NetStabilityGui:
                     self.status_var.set(f"{label} complete")
                 else:
                     self.status_var.set(f"{label} needs attention")
+                if (
+                    not self.cancel_requested
+                    and not self.log_visible
+                    and (
+                        not succeeded
+                        or not (self.measurements.probes or self.measurements.speeds)
+                    )
+                ):
+                    self._toggle_log()
                 self.cancel_requested = False
                 self._set_controls_state(tk.NORMAL)
                 continue
@@ -403,13 +594,25 @@ class NetStabilityGui:
                 parts = event.strip().split(":", 2)
                 if len(parts) == 3:
                     _, stage, value = parts
-                    if stage in self.stage_vars:
+                    if (
+                        stage in self.stage_vars
+                        and self.stage_vars[stage].get() != value
+                    ):
                         self.stage_vars[stage].set(value)
                 continue
-            self._write_log(event)
-        self.root.after(120, self._drain_events)
+            lines.append(event)
+        if lines:
+            self._write_log("".join(lines))
+        if changed:
+            self._draw_chart()
+        if self.running:
+            self.root.after(40 if self.events.empty() else 1, self._drain_events)
 
     def _reset_stages(self) -> None:
+        self.measurements = Measurements()
+        self._draw_chart()
+        if self.log_visible:
+            self._toggle_log()
         for name in STAGE_ORDER:
             self.stage_vars[name].set("Waiting")
 
@@ -430,8 +633,12 @@ class NetStabilityGui:
 
     def _write_log(self, text: str) -> None:
         self.log.configure(state=tk.NORMAL)
+        follow = self.log.yview()[1] >= 0.999 or not self.log_visible
         self.log.insert(tk.END, text)
-        self.log.see(tk.END)
+        if int(self.log.index("end-1c").split(".")[0]) > 5000:
+            self.log.delete("1.0", "end-5000lines")
+        if follow:
+            self.log.see(tk.END)
         self.log.configure(state=tk.DISABLED)
 
     def _set_controls_state(self, state: str) -> None:

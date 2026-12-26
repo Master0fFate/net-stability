@@ -120,7 +120,7 @@ class CliGuardrailTests(unittest.TestCase):
         )
 
         self.assertEqual(workflow.count("target: macos-arm64"), 1)
-        self.assertIn("os: macos-14", workflow)
+        self.assertIn("os: macos-15", workflow)
         self.assertIn("expected_arch: ARM64", workflow)
         self.assertIn("ref: ${{ github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn(
@@ -855,6 +855,8 @@ class CliGuardrailTests(unittest.TestCase):
         )
         gui.events = net_stability_gui.queue.Queue()
         gui.events.put("DONE:0:Run diagnostics")
+        gui.log_visible = False
+        gui.measurements = mock.Mock(probes={"Gateway ICMP": mock.Mock()})
         gui.running = True
         gui.process = mock.Mock()
         gui.active_spec = net_stability_gui.COMMANDS[0]

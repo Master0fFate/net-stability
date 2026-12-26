@@ -4,42 +4,12 @@
 
 Net Stability is a desktop diagnostic tool for people who need clear network evidence before changing settings. The interface should feel calm, technical, and reversible: more maintenance console than marketing page.
 
-## Color Tokens
+## Interface
 
-- `background`: `#f6f7f9`
-- `surface`: `#ffffff`
-- `text`: `#172033`
-- `muted-text`: `#40516f`
-- `secondary-text`: `#556987`
-- `danger-text`: `#7f1d1d`
-- `danger-surface`: `#e5e3df`
-- `danger-border`: `#b9aaa7`
-- `log-background`: `#0f172a`
-- `log-text`: `#e5eefb`
-
-## Typography
-
-- Primary UI font: Segoe UI on Windows, falling back to the Tk platform default elsewhere.
-- Title: 24px bold.
-- Lead/status text: 11px regular.
-- Body and stage labels: 10px regular.
-- Stage status: 10px bold.
-- Log output: Consolas 10px where available, falling back to monospace.
-
-## Spacing
-
-- Window padding: 28px.
-- Panel padding: 18px for status panels, 10px for log panels.
-- Button padding: 14px by 8px for normal buttons, 24px by 18px for the primary action.
-- Vertical rhythm: 6px between title and lead, 14-20px between major workflow regions.
-
-## Components
-
-- Primary action button: full-width, bold, reserved for the normal read-only diagnostic workflow.
-- Secondary action grid: equal-width buttons for focused diagnostics, confirmed system repair, restore, and backup inspection.
-- Confirmed mutation button: the same dimensions as other secondary controls, with restrained danger text and border colors instead of a filled warning block.
-- Stage panel: a compact two-column progress list with label left and state right.
-- Log panel: scrollable dark terminal-style text area showing the exact command output.
+- Use the platform Tk default family and fixed-width font. The dark navigation rail (#122238) groups diagnostics above system changes. Blue (#145fbd) identifies readings and primary actions. Red is reserved for actions that write settings and errors.
+- Use 24 px window margins, 16 px between white panels and 12 px inside controls. Preserve scrolling at high display scaling.
+- Draw median bars on one linear scale for each phase. Keep missing values distinct from measured zero. Display loss for ICMP and failures for services.
+- The task panel switches between stage progress and selectable output. Keep the error log available after a failed command.
 
 ## Interaction Rules
 
